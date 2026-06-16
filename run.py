@@ -18,4 +18,9 @@ for i, it in enumerate(q.get("items", []), 1):
     print(f"   scope  : {it.get('scope','')}")
     print(f"   outcome: {it.get('outcome','')}")
     print(f"   basis  : {it.get('basis','')}\n")
+corr = [c for c in (state.get("corrections") or []) if c.get("applied")]
+if corr:
+    print("context corrections (re-verified against the frame):")
+    for c in corr:
+        print(f"   '{c['term']}' → '{c['reverified']}'  ({c.get('reason','')}) [{c['frame']}]")
 print("artifacts:", state.get("artifacts"))

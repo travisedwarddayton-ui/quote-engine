@@ -47,6 +47,7 @@ class QuoteState(TypedDict, total=False):
     videos: Annotated[list, _keep]
     frames: Annotated[list, _keep]
     frame_analyses: Annotated[list, add]       # per-frame VLM observations
+    corrections: Annotated[list, _keep]        # context-verification audit log
     quote: Annotated[dict, _keep]              # {summary, items[]}
     artifacts: Annotated[dict, _keep]          # written file paths
 
@@ -84,14 +85,35 @@ def extract_frames(state: QuoteState) -> dict:
 
 
 # ── ❸ analyse frames (local vision model) ────────────────────────────────────
-VLM_PROMPT = (
-    "This is a frame from a video of a company's physical operations / facility. "
-    "Describe ONLY what is visibly happening — do not guess beyond the image. "
-    "STRICT JSON: {\"scene\":\"<one line>\",\"activity\":\"<the task/process being "
-    "performed>\",\"equipment\":[\"<machines/tools>\"],\"materials\":[\"<materials/"
-    "products>\"],\"manual_steps\":[\"<manual, repetitive or labour-intensive steps>\"],"
-    "\"inefficiencies\":[\"<bottlenecks, manual counting/tracking, anything a system "
-    "could measure or automate>\"]}. Empty list where nothing is visible.")
+def _ctx() -> str:
+    return (f"This is a frame from a video of {COMPANY}"
+            + (f", a {INDUSTRY}," if INDUSTRY else "") + "'s operations / facility. ")
+
+
+def _frame_prompt() -> str:
+    # Context-primed: the model interprets the frame KNOWING the industry, so e.g.
+    # in a cigar factory it reads brown sheet material as tobacco leaf, not leather.
+    return (_ctx() + "Interpret everything IN THAT INDUSTRY CONTEXT. Describe ONLY "
+            "what is visibly happening — do not guess beyond the image. STRICT JSON: "
+            "{\"scene\":\"<one line>\",\"activity\":\"<the task/process being "
+            "performed>\",\"equipment\":[\"<machines/tools>\"],\"materials\":"
+            "[\"<materials/products, named for THIS industry>\"],\"manual_steps\":"
+            "[\"<manual, repetitive or labour-intensive steps>\"],\"inefficiencies\":"
+            "[\"<bottlenecks, manual counting/tracking, anything a system could "
+            "measure or automate>\"]}. Empty list where nothing is visible.")
+
+
+def _vlm_image(frame: str, prompt: str, max_tokens: int = 420) -> str:
+    from openai import OpenAI
+    client = OpenAI(base_url=VLM_BASE_URL, api_key=VLM_API_KEY, timeout=120.0)
+    with open(frame, "rb") as fh:
+        b64 = base64.b64encode(fh.read()).decode()
+    resp = client.chat.completions.create(
+        model=VLM_MODEL, temperature=0, max_tokens=max_tokens,
+        messages=[{"role": "user", "content": [
+            {"type": "text", "text": prompt},
+            {"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{b64}"}}]}])
+    return resp.choices[0].message.content or ""
 
 
 def _parse(txt: str) -> dict:
@@ -105,16 +127,7 @@ def _parse(txt: str) -> dict:
 
 
 def _describe(frame: str) -> dict:
-    from openai import OpenAI
-    client = OpenAI(base_url=VLM_BASE_URL, api_key=VLM_API_KEY, timeout=120.0)
-    with open(frame, "rb") as fh:
-        b64 = base64.b64encode(fh.read()).decode()
-    resp = client.chat.completions.create(
-        model=VLM_MODEL, temperature=0, max_tokens=420,
-        messages=[{"role": "user", "content": [
-            {"type": "text", "text": VLM_PROMPT},
-            {"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{b64}"}}]}])
-    p = _parse(resp.choices[0].message.content)
+    p = _parse(_vlm_image(frame, _frame_prompt()))
     p["frame"] = os.path.basename(frame)
     return p
 
@@ -140,6 +153,70 @@ def analyze_frames(state: QuoteState) -> dict:
     return {"frame_analyses": out}
 
 
+# ── ❸b verify observations against industry context (re-vision flagged terms) ─
+def verify_observations(state: QuoteState) -> dict:
+    """Context-aware sanity check: flag observed materials/equipment that are
+    implausible for the industry (e.g. 'leather' in a cigar factory), then
+    RE-LOOK at an actual frame to confirm or correct — grounded in pixels, not a
+    text guess. Returns a corrections audit log; corrections are applied at
+    synthesis. Conservative: only clear industry mismatches are touched."""
+    if not INDUSTRY:
+        return {"corrections": []}
+    term_frames: dict = {}
+    for a in state.get("frame_analyses", []) or []:
+        for key in ("materials", "equipment"):
+            for t in a.get(key, []) or []:
+                term_frames.setdefault(str(t).strip(), []).append(a.get("frame"))
+    terms = sorted(term_frames)
+    if not terms:
+        return {"corrections": []}
+    try:
+        from openai import OpenAI
+        client = OpenAI(base_url=VLM_BASE_URL, api_key=VLM_API_KEY, timeout=90.0)
+        flag_prompt = (
+            f"This footage is from {COMPANY}, a {INDUSTRY}. A vision model extracted "
+            "these material/equipment terms from the frames. Flag ONLY terms that are "
+            f"implausible or a likely misread for a {INDUSTRY}, and say what each is most "
+            "likely actually. Be conservative — flag only clear industry mismatches, not "
+            "plausible items. STRICT JSON: {\"flags\":[{\"term\":\"\",\"likely\":\"\","
+            "\"reason\":\"\"}]}.\n\nTERMS:\n- " + "\n- ".join(terms))
+        flags = (_parse(client.chat.completions.create(
+            model=VLM_MODEL, temperature=0, max_tokens=600,
+            messages=[{"role": "user", "content": flag_prompt}]).choices[0].message.content)
+            .get("flags") or [])
+    except Exception as e:
+        return {"corrections": [{"error": str(e)[:120]}]}
+
+    corrections = []
+    for fl in flags[:8]:
+        term = (fl.get("term") or "").strip()
+        frames = term_frames.get(term) or []
+        if not term or not frames:
+            continue
+        fr = os.path.join(HERE, "frames", frames[0])
+        verdict = ""
+        if os.path.isfile(fr):
+            try:
+                verdict = _vlm_image(fr, _ctx() + f"An automated pass labelled an object/"
+                                     f"material in this frame as '{term}'. Look carefully. "
+                                     "In 1-3 words, what is it ACTUALLY? Reply with just the "
+                                     f"corrected term, or confirm '{term}' if correct.",
+                                     max_tokens=24).strip().strip('".')
+            except Exception:
+                verdict = ""
+        corrections.append({"term": term, "context_guess": fl.get("likely"),
+                            "reason": fl.get("reason"),
+                            "reverified": verdict, "frame": frames[0],
+                            "applied": bool(verdict) and verdict.lower() != term.lower()})
+    return {"corrections": corrections}
+
+
+def _correction_map(state: QuoteState) -> dict:
+    """term(lower) -> corrected term, for applied re-verified corrections."""
+    return {c["term"].lower(): c["reverified"] for c in (state.get("corrections") or [])
+            if c.get("applied") and c.get("reverified")}
+
+
 # ── ❹ synthesize quote (grounded engagement line-items) ──────────────────────
 QUOTE_BODY = (
     " From the OBSERVED OPERATIONS below (extracted from real video of "
@@ -159,16 +236,21 @@ QUOTE_BODY = (
 
 def synthesize_quote(state: QuoteState) -> dict:
     # bundle distinct observations as grounded evidence
+    cmap = _correction_map(state)   # apply context-verified corrections to terms
+
+    def fix(t):
+        return cmap.get(str(t).strip().lower(), str(t).strip())
+
     acts, equip, manual, ineff = set(), set(), set(), set()
     for a in state.get("frame_analyses", []) or []:
         if a.get("activity"):
-            acts.add(a["activity"].strip())
+            acts.add(fix(a["activity"]))
         for e in a.get("equipment", []) or []:
-            equip.add(str(e).strip())
+            equip.add(fix(e))
         for m in a.get("manual_steps", []) or []:
-            manual.add(str(m).strip())
+            manual.add(fix(m))
         for x in a.get("inefficiencies", []) or []:
-            ineff.add(str(x).strip())
+            ineff.add(fix(x))
     evidence = (
         "ACTIVITIES OBSERVED:\n- " + "\n- ".join(sorted(acts)[:25]) +
         "\n\nEQUIPMENT/TOOLS:\n- " + "\n- ".join(sorted(equip)[:25]) +
@@ -200,6 +282,7 @@ def emit_quote(state: QuoteState) -> dict:
     with open(jpath, "w") as f:
         json.dump({"company": COMPANY, "industry": INDUSTRY,
                    "frames_analysed": len(state.get("frame_analyses", []) or []),
+                   "context_corrections": state.get("corrections", []),
                    **q}, f, indent=2)
     mpath = os.path.join(out_dir, "quote.md")
     lines = [f"# Engagement quote — {COMPANY}" + (f" ({INDUSTRY})" if INDUSTRY else ""), ""]
@@ -221,12 +304,14 @@ def build_graph():
     g.add_node("ingest", ingest)
     g.add_node("extract_frames", extract_frames)
     g.add_node("analyze_frames", analyze_frames)
+    g.add_node("verify_observations", verify_observations)
     g.add_node("synthesize_quote", synthesize_quote)
     g.add_node("emit_quote", emit_quote)
     g.add_edge(START, "ingest")
     g.add_edge("ingest", "extract_frames")
     g.add_edge("extract_frames", "analyze_frames")
-    g.add_edge("analyze_frames", "synthesize_quote")
+    g.add_edge("analyze_frames", "verify_observations")
+    g.add_edge("verify_observations", "synthesize_quote")
     g.add_edge("synthesize_quote", "emit_quote")
     g.add_edge("emit_quote", END)
     return g.compile()
