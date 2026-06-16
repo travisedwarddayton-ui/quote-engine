@@ -274,10 +274,67 @@ def synthesize_quote(state: QuoteState) -> dict:
 
 
 # ── ❺ emit quote (artifacts are node outputs) ────────────────────────────────
+def _aggregate_findings(state: QuoteState) -> dict:
+    """Roll per-frame observations into grounded findings with frame-frequency.
+    Frequency (how many of the N frames show a thing) is the prioritization
+    signal — a process seen in 30 frames is a stronger build target than one
+    seen once. Context-verified corrections are applied so terms read true to
+    the industry. This is the raw evidence the quote rests on."""
+    cmap = _correction_map(state)
+
+    def fix(t):
+        return cmap.get(str(t).strip().lower(), str(t).strip())
+
+    buckets = {"activities": {}, "equipment": {}, "manual_steps": {}, "inefficiencies": {}}
+    key_map = {"activity": "activities", "equipment": "equipment",
+               "manual_steps": "manual_steps", "inefficiencies": "inefficiencies"}
+    for a in state.get("frame_analyses", []) or []:
+        frame = a.get("frame")
+        vals = {"activity": [a["activity"]] if a.get("activity") else []}
+        vals.update({k: (a.get(k) or []) for k in ("equipment", "manual_steps", "inefficiencies")})
+        for src, bucket in key_map.items():
+            for v in vals[src]:
+                term = fix(v)
+                if not term:
+                    continue
+                rec = buckets[bucket].setdefault(term, {"term": term, "frames": []})
+                if frame and frame not in rec["frames"]:
+                    rec["frames"].append(frame)
+    out = {}
+    for bucket, items in buckets.items():
+        rows = [{"term": r["term"], "count": len(r["frames"]),
+                 "frames": sorted(r["frames"])[:8]} for r in items.values()]
+        out[bucket] = sorted(rows, key=lambda r: (-r["count"], r["term"]))
+    return out
+
+
 def emit_quote(state: QuoteState) -> dict:
     q = state.get("quote") or {}
     out_dir = os.path.join(HERE, "out")
     os.makedirs(out_dir, exist_ok=True)
+    # findings — the grounded observations the quote rests on (frame-frequency = signal)
+    findings = _aggregate_findings(state)
+    fpath = os.path.join(out_dir, "findings.json")
+    with open(fpath, "w") as f:
+        json.dump({"company": COMPANY, "industry": INDUSTRY,
+                   "frames_analysed": len(state.get("frame_analyses", []) or []),
+                   "context_corrections": state.get("corrections", []),
+                   **findings}, f, indent=2)
+    fmpath = os.path.join(out_dir, "findings.md")
+    flines = [f"# Observations — {COMPANY}" + (f" ({INDUSTRY})" if INDUSTRY else ""),
+              f"_Grounded in {len(state.get('frame_analyses', []) or [])} frames of real "
+              f"facility footage. Count = frames in which the model saw it._", ""]
+    titles = {"activities": "Activities observed", "equipment": "Equipment / tools",
+              "manual_steps": "Manual / labour-intensive steps",
+              "inefficiencies": "Inefficiencies & automation opportunities"}
+    for bucket, title in titles.items():
+        flines.append(f"## {title}")
+        for r in findings[bucket][:25]:
+            flines.append(f"- **{r['term']}**  ·  {r['count']} frame(s)")
+        flines.append("")
+    with open(fmpath, "w") as f:
+        f.write("\n".join(flines))
+    print(f"  wrote {fpath} and {fmpath}", flush=True)
     jpath = os.path.join(out_dir, "quote.json")
     with open(jpath, "w") as f:
         json.dump({"company": COMPANY, "industry": INDUSTRY,
@@ -296,7 +353,8 @@ def emit_quote(state: QuoteState) -> dict:
     with open(mpath, "w") as f:
         f.write("\n".join(lines))
     print(f"  wrote {jpath} and {mpath} ({len(q.get('items', []))} items)", flush=True)
-    return {"artifacts": {"json": jpath, "md": mpath}}
+    return {"artifacts": {"json": jpath, "md": mpath,
+                          "findings_json": fpath, "findings_md": fmpath}}
 
 
 def build_graph():
