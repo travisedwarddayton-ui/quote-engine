@@ -1,0 +1,434 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Brook — Operations Field Analysis</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,300..900;1,9..144,400..700&family=Newsreader:ital,opsz,wght@0,6..72,300..600;1,6..72,400..500&family=JetBrains+Mono:wght@400..700&display=swap" rel="stylesheet">
+<style>
+  :root{
+    --bg:#171008; --bg2:#1e1610; --panel:#241a11; --panel2:#2c2016;
+    --line:#3a2c1d; --cream:#ece0cc; --cream-dim:#b6a586; --muted:#8a7a60;
+    --gold:#c8a24a; --gold-bright:#e7c674;
+    --opp:#46b27e; --err:#e0584c; --issue:#e3a63a; --insight:#5fa8c9;
+    --shadow:0 28px 60px -20px rgba(0,0,0,.7);
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  html{scroll-behavior:smooth}
+  body{
+    background:var(--bg); color:var(--cream);
+    font-family:'Newsreader',Georgia,serif; font-size:18px; line-height:1.65;
+    font-optical-sizing:auto; overflow-x:hidden;
+    background-image:
+      radial-gradient(900px 600px at 85% -5%, rgba(200,162,74,.10), transparent 60%),
+      radial-gradient(700px 500px at -10% 30%, rgba(95,168,201,.06), transparent 55%);
+  }
+  /* grain */
+  body::before{
+    content:""; position:fixed; inset:0; pointer-events:none; z-index:9999; opacity:.045;
+    background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.8' numOctaves='2'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+  }
+  ::selection{background:var(--gold);color:#1a120a}
+  a{color:var(--gold-bright);text-decoration:none}
+
+  .wrap{max-width:1180px;margin:0 auto;padding:0 28px}
+  h1,h2,h3,h4{font-family:'Fraunces',serif;font-weight:500;line-height:1.05;letter-spacing:-.01em}
+  .mono{font-family:'JetBrains Mono',monospace}
+  .eyebrow{font-family:'JetBrains Mono',monospace;font-size:12px;letter-spacing:.32em;text-transform:uppercase;color:var(--gold);font-weight:600}
+
+  /* ===== sticky nav ===== */
+  nav{position:sticky;top:0;z-index:500;backdrop-filter:blur(14px);
+    background:rgba(20,14,7,.82);border-bottom:1px solid var(--line)}
+  .nav-in{max-width:1180px;margin:0 auto;padding:11px 28px;display:flex;align-items:center;gap:22px;flex-wrap:wrap}
+  .brand{font-family:'Fraunces',serif;font-weight:600;font-size:19px;letter-spacing:-.01em;display:flex;align-items:center;gap:9px}
+  .brand .dot{width:9px;height:9px;border-radius:50%;background:var(--gold);box-shadow:0 0 14px var(--gold)}
+  .legend{display:flex;gap:7px;margin-left:auto;flex-wrap:wrap}
+  .lg{font-family:'JetBrains Mono',monospace;font-size:11px;letter-spacing:.08em;text-transform:uppercase;
+    padding:5px 11px 5px 9px;border-radius:30px;border:1px solid var(--line);background:var(--panel);
+    color:var(--cream-dim);cursor:pointer;display:flex;align-items:center;gap:6px;transition:.18s;user-select:none}
+  .lg::before{content:"";width:9px;height:9px;border-radius:50%;background:var(--c)}
+  .lg:hover{border-color:var(--c);color:var(--cream)}
+  .lg[data-on="0"]{opacity:.3;filter:saturate(.2)}
+  .lg.opp{--c:var(--opp)} .lg.err{--c:var(--err)} .lg.issue{--c:var(--issue)} .lg.insight{--c:var(--insight)}
+
+  /* ===== hero ===== */
+  header.hero{padding:88px 0 54px;position:relative}
+  .hero .eyebrow{margin-bottom:20px;animation:rise .8s both}
+  .hero h1{font-size:clamp(44px,8vw,104px);font-weight:400;letter-spacing:-.03em}
+  .hero h1 em{font-style:italic;color:var(--gold-bright)}
+  .hero .lede{max-width:640px;margin-top:26px;font-size:21px;color:var(--cream-dim);font-weight:300}
+  .hero .lede b{color:var(--cream);font-weight:500}
+  .meta-row{display:flex;gap:32px;margin-top:40px;flex-wrap:wrap;border-top:1px solid var(--line);padding-top:24px}
+  .meta-row .m .k{font-family:'JetBrains Mono',monospace;font-size:11px;letter-spacing:.18em;text-transform:uppercase;color:var(--muted)}
+  .meta-row .m .v{font-family:'Fraunces',serif;font-size:26px;color:var(--cream);margin-top:3px}
+  .meta-row .m .v small{font-size:14px;color:var(--cream-dim);font-family:'Newsreader',serif}
+
+  @keyframes rise{from{opacity:0;transform:translateY(18px)}to{opacity:1;transform:none}}
+  .hero h1,.hero .lede,.meta-row{animation:rise .9s both}
+  .hero h1{animation-delay:.08s}.hero .lede{animation-delay:.18s}.meta-row{animation-delay:.28s}
+
+  /* ===== section frame ===== */
+  section{padding:64px 0;border-top:1px solid var(--line)}
+  .sec-head{display:flex;align-items:baseline;gap:18px;margin-bottom:34px;flex-wrap:wrap}
+  .sec-head .num{font-family:'JetBrains Mono',monospace;color:var(--gold);font-size:14px;font-weight:700}
+  .sec-head h2{font-size:clamp(30px,4.5vw,46px);font-weight:400}
+  .sec-head h2 em{font-style:italic;color:var(--gold-bright)}
+  .sec-sub{color:var(--cream-dim);max-width:680px;font-weight:300;font-size:18px;margin-top:-22px;margin-bottom:34px}
+
+  /* ===== process chain ===== */
+  .chain{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:14px}
+  .step{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:18px 16px;position:relative;overflow:hidden}
+  .step .si{font-family:'JetBrains Mono',monospace;font-size:11px;color:var(--gold);letter-spacing:.1em}
+  .step h4{font-size:19px;margin:8px 0 6px;font-weight:500}
+  .step p{font-size:14.5px;color:var(--cream-dim);line-height:1.5}
+  .step::after{content:"";position:absolute;left:0;top:0;bottom:0;width:3px;background:var(--gold);opacity:.5}
+
+  /* ===== annotated figures ===== */
+  .frames{display:flex;flex-direction:column;gap:60px}
+  .fig{display:grid;grid-template-columns:minmax(0,420px) 1fr;gap:34px;align-items:start}
+  @media(max-width:860px){.fig{grid-template-columns:1fr}}
+  .stage-card{position:relative}
+  .imgwrap{position:relative;border-radius:16px;overflow:hidden;border:1px solid var(--line);
+    box-shadow:var(--shadow);background:#000;line-height:0}
+  .imgwrap img{width:100%;height:auto;display:block}
+  .imgwrap .scrim{position:absolute;left:0;right:0;bottom:0;height:40%;
+    background:linear-gradient(transparent,rgba(10,7,3,.78));pointer-events:none}
+  .imgcap{position:absolute;left:14px;bottom:12px;right:14px;z-index:3}
+  .imgcap .fid{font-family:'JetBrains Mono',monospace;font-size:10.5px;letter-spacing:.16em;color:var(--gold-bright);text-transform:uppercase}
+  .imgcap .ftitle{font-family:'Fraunces',serif;font-size:19px;color:#fff;line-height:1.1;margin-top:2px}
+
+  /* pins */
+  .pin{position:absolute;transform:translate(-50%,-50%);z-index:5;cursor:pointer;
+    width:27px;height:27px;border-radius:50%;border:2px solid #fff;
+    background:var(--c);color:#fff;font-family:'JetBrains Mono',monospace;font-weight:700;font-size:12px;
+    display:grid;place-items:center;box-shadow:0 3px 10px rgba(0,0,0,.6);transition:transform .15s}
+  .pin::before{content:"";position:absolute;inset:-7px;border-radius:50%;border:2px solid var(--c);
+    opacity:.55;animation:ping 2.4s ease-out infinite}
+  @keyframes ping{0%{transform:scale(.7);opacity:.6}70%,100%{transform:scale(1.5);opacity:0}}
+  .pin:hover,.pin.active{transform:translate(-50%,-50%) scale(1.22);z-index:8}
+  .pin.opp{--c:var(--opp)}.pin.err{--c:var(--err)}.pin.issue{--c:var(--issue)}.pin.insight{--c:var(--insight)}
+  body[data-f-opp="0"] .pin.opp,body[data-f-err="0"] .pin.err,
+  body[data-f-issue="0"] .pin.issue,body[data-f-insight="0"] .pin.insight{opacity:.12;filter:grayscale(1);animation:none}
+  body[data-f-opp="0"] .pin.opp::before,body[data-f-err="0"] .pin.err::before,
+  body[data-f-issue="0"] .pin.issue::before,body[data-f-insight="0"] .pin.insight::before{display:none}
+
+  /* annotation cards beside image */
+  .notes{display:flex;flex-direction:column;gap:12px}
+  .note{background:var(--panel);border:1px solid var(--line);border-left:4px solid var(--c);
+    border-radius:10px;padding:14px 16px;transition:.18s;position:relative}
+  .note.opp{--c:var(--opp)}.note.err{--c:var(--err)}.note.issue{--c:var(--issue)}.note.insight{--c:var(--insight)}
+  .note.active{background:var(--panel2);transform:translateX(4px);box-shadow:var(--shadow)}
+  body[data-f-opp="0"] .note.opp,body[data-f-err="0"] .note.err,
+  body[data-f-issue="0"] .note.issue,body[data-f-insight="0"] .note.insight{display:none}
+  .note .tag{font-family:'JetBrains Mono',monospace;font-size:10px;letter-spacing:.14em;text-transform:uppercase;
+    color:var(--c);font-weight:700;display:flex;align-items:center;gap:8px}
+  .note .tag .n{width:19px;height:19px;border-radius:50%;background:var(--c);color:#1a120a;display:grid;place-items:center;font-size:11px}
+  .note h4{font-family:'Fraunces',serif;font-size:18.5px;font-weight:500;margin:7px 0 4px}
+  .note p{font-size:15px;color:var(--cream-dim);line-height:1.5}
+  .note p b{color:var(--cream);font-weight:500}
+
+  /* ===== opportunities ===== */
+  .opps{display:flex;flex-direction:column;gap:14px}
+  .opp-row{display:grid;grid-template-columns:54px 1fr auto;gap:20px;align-items:center;
+    background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:20px 22px;transition:.2s}
+  .opp-row:hover{border-color:var(--opp);transform:translateX(5px);background:var(--panel2)}
+  .opp-row .rank{font-family:'Fraunces',serif;font-size:34px;color:var(--gold);font-weight:600;line-height:1}
+  .opp-row.lead{border-color:var(--gold);box-shadow:0 0 0 1px var(--gold) inset}
+  .opp-row h4{font-size:21px;font-weight:500;margin-bottom:3px}
+  .opp-row h4 .star{color:var(--gold-bright);font-size:14px;font-family:'JetBrains Mono',monospace;letter-spacing:.1em;margin-left:8px;vertical-align:middle}
+  .opp-row p{font-size:15px;color:var(--cream-dim);line-height:1.5}
+  .opp-row .ev{font-family:'JetBrains Mono',monospace;font-size:11px;color:var(--muted);margin-top:6px;letter-spacing:.04em}
+  .chip{font-family:'JetBrains Mono',monospace;font-size:11px;letter-spacing:.1em;text-transform:uppercase;
+    padding:6px 12px;border-radius:30px;border:1px solid var(--line);color:var(--cream-dim);white-space:nowrap}
+  .chip.M{color:var(--issue);border-color:rgba(227,166,58,.4)}
+  .chip.L{color:var(--err);border-color:rgba(224,88,76,.4)}
+  .chip.S{color:var(--opp);border-color:rgba(70,178,126,.4)}
+
+  /* ===== errors / vs table ===== */
+  .vs{width:100%;border-collapse:collapse;font-size:15.5px;margin-top:8px}
+  .vs th,.vs td{text-align:left;padding:14px 16px;border-bottom:1px solid var(--line);vertical-align:top}
+  .vs thead th{font-family:'JetBrains Mono',monospace;font-size:11px;letter-spacing:.12em;text-transform:uppercase;color:var(--gold)}
+  .vs td:first-child{color:var(--cream-dim);font-family:'JetBrains Mono',monospace;font-size:12px;width:150px}
+  .vs .win{color:var(--cream)}
+  .vs .a{color:var(--insight)}.vs .b{color:var(--gold-bright)}
+  .vs tr:last-child td{border-bottom:none}
+
+  .verdict{background:linear-gradient(135deg,var(--panel2),var(--panel));border:1px solid var(--gold);
+    border-radius:18px;padding:34px;margin-top:34px;position:relative;overflow:hidden}
+  .verdict::before{content:"⚖";position:absolute;right:24px;top:8px;font-size:120px;opacity:.06}
+  .verdict .eyebrow{margin-bottom:12px}
+  .verdict p{font-size:19px;max-width:780px}
+  .verdict p b{color:var(--gold-bright)}
+
+  /* ===== limits ===== */
+  .limits{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:16px}
+  .limit{background:var(--panel);border:1px dashed var(--line);border-radius:12px;padding:18px}
+  .limit h4{font-size:16px;font-weight:500;color:var(--issue);margin-bottom:5px;font-family:'JetBrains Mono',monospace;letter-spacing:.04em}
+  .limit p{font-size:14.5px;color:var(--cream-dim);line-height:1.5}
+
+  footer{border-top:1px solid var(--line);padding:40px 0 70px;color:var(--muted);font-size:14px;font-family:'JetBrains Mono',monospace;letter-spacing:.04em}
+  footer .wrap{display:flex;justify-content:space-between;gap:20px;flex-wrap:wrap}
+</style>
+</head>
+<body data-f-opp="1" data-f-err="1" data-f-issue="1" data-f-insight="1">
+
+<nav>
+  <div class="nav-in">
+    <span class="brand"><span class="dot"></span>BROOK · Field Analysis</span>
+    <div class="legend">
+      <span class="lg opp"     data-cat="opp"     data-on="1">Opportunity</span>
+      <span class="lg err"     data-cat="err"     data-on="1">VLM error</span>
+      <span class="lg issue"   data-cat="issue"   data-on="1">Issue</span>
+      <span class="lg insight" data-cat="insight" data-on="1">Insight</span>
+    </div>
+  </div>
+</nav>
+
+<header class="hero">
+  <div class="wrap">
+    <div class="eyebrow">Operations Intelligence · Cigar Manufacture · 87 frames</div>
+    <h1>Reading the<br>factory <em>floor.</em></h1>
+    <p class="lede">A frontier-model pass over real facility footage — not a caption dump. <b>Brook is a large premium handmade-cigar operation</b> running the New World line. Below: the true process chain, the opportunities worth selling, and the things the local vision model got wrong.</p>
+    <div class="meta-row">
+      <div class="m"><div class="k">Product read</div><div class="v">New World <small>Dorado · Cameroon</small></div></div>
+      <div class="m"><div class="k">Scale observed</div><div class="v">30–50+ <small>per galera frame</small></div></div>
+      <div class="m"><div class="k">Annotations</div><div class="v" id="anno-count">—</div></div>
+      <div class="m"><div class="k">Standout build</div><div class="v">Pilón <small>monitoring</small></div></div>
+    </div>
+  </div>
+</header>
+
+<!-- PROCESS CHAIN -->
+<section id="chain">
+  <div class="wrap">
+    <div class="sec-head"><span class="num">01</span><h2>The real process <em>chain</em></h2></div>
+    <p class="sec-sub">Seven stages are visible end-to-end. The local model named only the visible objects; here each step is identified as the craft stage it actually is.</p>
+    <div class="chain" id="chain-grid"></div>
+  </div>
+</section>
+
+<!-- ANNOTATED FRAMES -->
+<section id="frames">
+  <div class="wrap">
+    <div class="sec-head"><span class="num">02</span><h2>Annotated <em>evidence</em></h2></div>
+    <p class="sec-sub">Every pin is anchored to the region it describes. Toggle the legend chips up top to isolate opportunities, errors, issues or insights across all frames.</p>
+    <div class="frames" id="frames-list"></div>
+  </div>
+</section>
+
+<!-- OPPORTUNITIES -->
+<section id="opps">
+  <div class="wrap">
+    <div class="sec-head"><span class="num">03</span><h2>Opportunities, <em>ranked</em></h2></div>
+    <p class="sec-sub">Ordered by how strongly the footage supports them. Effort tiers: <span class="chip S">S</span> <span class="chip M">M</span> <span class="chip L">L</span></p>
+    <div class="opps" id="opps-list"></div>
+  </div>
+</section>
+
+<!-- VS -->
+<section id="vs">
+  <div class="wrap">
+    <div class="sec-head"><span class="num">04</span><h2>Me vs. the <em>4090</em></h2></div>
+    <p class="sec-sub">The local Qwen2.5-VL-7B processed all 87 frames cheaply, locally and privately. I sampled 9 and added judgment. Honest scorecard:</p>
+    <table class="vs">
+      <thead><tr><th></th><th class="a">Local VLM · the hardware</th><th class="b">Frontier pass · this report</th></tr></thead>
+      <tbody>
+        <tr><td>Coverage</td><td class="win">All 87 frames, exhaustive</td><td>9 sampled frames</td></tr>
+        <tr><td>Cost / privacy</td><td class="win">Free, on-prem, repeatable</td><td>API, off-box, per-run</td></tr>
+        <tr><td>Frequency signal</td><td class="win">Exact frame counts</td><td>Impressionistic</td></tr>
+        <tr><td>Process semantics</td><td>Generic — "sorting leaves", "storage"</td><td class="win">Named real stages — fermentation, escogida, bunching</td></tr>
+        <tr><td>Domain reasoning</td><td>None — described pixels</td><td class="win">Fermentation→heat risk; string→traceability</td></tr>
+        <tr><td>Brand / text intel</td><td>Missed entirely</td><td class="win">Read "New World" → AJ Fernández line</td></tr>
+        <tr><td>Category errors</td><td>"sewing machines", "leather", "storage"</td><td class="win">Caught & corrected them</td></tr>
+      </tbody>
+    </table>
+    <div class="verdict">
+      <div class="eyebrow">Verdict</div>
+      <p>I produce the <b>better report</b> — richer, correctly named, domain-aware. But the box wins on <b>coverage, cost, privacy and exact frequency</b> — exactly what a repeatable product needs. The right architecture is <b>both</b>: the 4090 does the exhaustive per-frame volume, a frontier pass does the sense-making and audits its mistakes.</p>
+    </div>
+  </div>
+</section>
+
+<!-- LIMITS -->
+<section id="limits">
+  <div class="wrap">
+    <div class="sec-head"><span class="num">05</span><h2>Honest <em>limits</em></h2></div>
+    <div class="limits">
+      <div class="limit"><h4>Sampled, not exhaustive</h4><p>I read 9 of 87 frames. Frequency claims are impressionistic — the local pass holds the exact counts.</p></div>
+      <div class="limit"><h4>Brand is inferred</h4><p>"New World" → AJ Fernández, and any factory location, are inferences from visible labels — not confirmed facts.</p></div>
+      <div class="limit"><h4>No audio / single angle</h4><p>Short phone clips, mostly one viewpoint, no process audio. These are strong hypotheses to verify on-site.</p></div>
+      <div class="limit"><h4>Pin placement is approximate</h4><p>Annotation anchors are hand-placed to the right region, not detector-precise. The text carries the grounded claim.</p></div>
+    </div>
+  </div>
+</section>
+
+<footer>
+  <div class="wrap">
+    <span>quote-engine · frontier sense-making pass</span>
+    <span>RealTimeData.ai — operations analysis</span>
+  </div>
+</footer>
+
+<script>
+/* ---------- DATA: process chain ---------- */
+const CHAIN = [
+  ["01","Fermentation","Leaf tied in 'hands', piled into pilones, tarp-covered in a dedicated warehouse. Temperature-critical."],
+  ["02","Stripping / despalillo","Halls of workers stripping & sorting leaf at long tables. The high-volume manual stage."],
+  ["03","Bunching & molding","Lieberman hand-bunchers, wooden molds, screw presses."],
+  ["04","Rolling (galera)","Rows of rollers at glass-divided stations."],
+  ["05","Colour-grading (escogida)","Finished cigars laid out and sorted by wrapper shade."],
+  ["06","Banding & boxing","Bands, ribbons, hand-written labels, boxed into branded cartons."],
+  ["07","Finished-goods storage","Walls of stacked cartons — no visible tracking system."],
+];
+
+/* ---------- DATA: annotated frames ----------
+   x / y are % positions over the image. cat: opp | err | issue | insight ---------- */
+const FRAMES = [
+  { id:"v04_0005", title:"Fermentation pilón — not 'sorting leaves'", stage:"Fermentation",
+    notes:[
+      {cat:"err",x:46,y:58,h:"Hardware called this 'sorting tobacco leaves'",b:"It's a <b>fermentation pilón</b> — bundled leaf stacked into a heat-generating bulk. A materially different, temperature-critical process."},
+      {cat:"opp",x:52,y:38,h:"Pilón temp & humidity monitoring",b:"Wireless probes + dashboard with turn-schedule alerts. Today it's judged by feel; overheating ruins the leaf."},
+      {cat:"insight",x:70,y:22,h:"Managed by hand",b:"A worker arranges the top of the pile manually — no instrumentation visible anywhere on the bulk."},
+    ]},
+  { id:"v04_0019", title:"Colour-coded string = a manual traceability system", stage:"Fermentation",
+    notes:[
+      {cat:"insight",x:45,y:52,h:"Colour-coded string on every bundle",b:"Yellow / green ties almost certainly <b>code grade or batch</b> — they already run a manual traceability scheme."},
+      {cat:"opp",x:30,y:64,h:"Digitise lot genealogy",b:"Formalise string-codes into priming→pilón→roller→box traceability. Strong fit for a premium export brand."},
+      {cat:"insight",x:18,y:20,h:"Tarp cover",b:"Red cover retains fermentation heat & humidity — consistent with active pilón management."},
+    ]},
+  { id:"v05_0004", title:"A whole warehouse of fermenting pilones", stage:"Fermentation",
+    notes:[
+      {cat:"err",x:50,y:42,h:"Hardware called this 'storage'",b:"It's a <b>fermentation / aging hall</b> — rows of pilones under white covers, the most temperature-critical space in the plant."},
+      {cat:"opp",x:48,y:62,h:"Fleet-wide monitoring",b:"The monitoring build scales across dozens of piles here — one dashboard for the entire fermentation floor."},
+    ]},
+  { id:"v01_0008", title:"The despalillo hall — true scale", stage:"Stripping",
+    notes:[
+      {cat:"insight",x:50,y:42,h:"30–50+ workers in one frame",b:"This is a <b>large factory</b>, not a workshop. Reframes the whole engagement toward volume & consistency."},
+      {cat:"opp",x:44,y:56,h:"Leaf-grade vision at sorting",b:"The single highest-volume manual step — a camera grading leaf by size/quality is high-ROI."},
+      {cat:"issue",x:24,y:82,h:"Yellow floor lines",b:"Some 5S / safety discipline already exists — an organisation to build on, not from scratch."},
+    ]},
+  { id:"v01_0015", title:"No 'sewing machines' here", stage:"Stripping",
+    notes:[
+      {cat:"err",x:32,y:48,h:"Hardware read 'sewing machines'",b:"None present. These are <b>leaf-sorting / bunching tables</b> — a clear category error from the local pass."},
+      {cat:"insight",x:42,y:80,h:"Bulk material handling",b:"FIBC super-sacks and wooden crates of leaf — bulk logistics worth measuring for waste."},
+    ]},
+  { id:"v01_0001", title:"Galera through glass — a frame-quality issue", stage:"Rolling",
+    notes:[
+      {cat:"issue",x:48,y:42,h:"Glass reflection degrades the frame",b:"Shot through a partition; heavy glare. A pipeline <b>frame-quality filter</b> should down-weight frames like this."},
+      {cat:"insight",x:56,y:28,h:"Rows of rollers (galera)",b:"The classic rolling gallery layout — confirms production-scale hand-rolling."},
+    ]},
+  { id:"v02_0002", title:"Lieberman bunching machines & wooden molds", stage:"Bunching",
+    notes:[
+      {cat:"insight",x:46,y:46,h:"Lieberman hand-buncher",b:"A manual bunching device — specific equipment the generic caption missed."},
+      {cat:"insight",x:80,y:74,h:"Wooden cigar molds",b:"Stacked molds confirm the press/mold stage between bunching and rolling."},
+      {cat:"issue",x:38,y:70,h:"Scrap-collection bag",b:"Tobacco waste caught in a hanging bag — a yield / waste-capture metric worth quantifying."},
+      {cat:"opp",x:28,y:20,h:"Per-roller throughput analytics",b:"Glass-divided stations make per-seat output countable on camera."},
+    ]},
+  { id:"v02_0005", title:"Wrapper selection & mold press", stage:"Bunching",
+    notes:[
+      {cat:"insight",x:54,y:54,h:"Wrapper-leaf handling",b:"Selecting large wrapper leaves — the quality-defining cosmetic layer."},
+      {cat:"insight",x:72,y:72,h:"Screw mold-press",b:"Presses bunched cigars in molds before rolling — confirms the molding workflow."},
+    ]},
+  { id:"v03_0014", title:"Escogida grading + hand-written SKUs", stage:"Grading",
+    notes:[
+      {cat:"opp",x:34,y:54,h:"Wrapper colour-grading vision system",b:"Sorting cigars by shade (escogida) is a textbook CV task humans do slowly & inconsistently. Direct premium-quality impact."},
+      {cat:"issue",x:64,y:88,h:"Hand-written marker labels",b:"Bundles labelled by hand — '<b>New World Cameroon Robusto</b>'. Manual, error-prone SKU/traceability."},
+      {cat:"insight",x:82,y:30,h:"Finished-goods carton wall",b:"Large inventory with no visible tracking — inventory-visibility opportunity."},
+    ]},
+  { id:"v00_0001", title:"Brand intelligence — New World", stage:"Boxing",
+    notes:[
+      {cat:"insight",x:42,y:28,h:"'New World' branding legible",b:"Readable box text the local model never surfaced — turns generic 'cigars' into a known premium line."},
+      {cat:"opp",x:52,y:56,h:"Pack & label verification",b:"Confirm count + correct label/weight before sealing. Compliance angle: cigars are taxed & regulated."},
+    ]},
+  { id:"v00_0003", title:"New World Dorado + authenticity card", stage:"Boxing",
+    notes:[
+      {cat:"insight",x:50,y:28,h:"'NEW WORLD DORADO'",b:"<i>Inference:</i> New World is AJ Fernández's line — premium, export, brand-sensitive product."},
+      {cat:"issue",x:46,y:56,h:"Authenticity card placed by hand",b:"Manual insert step — a verification & anti-counterfeit touchpoint."},
+    ]},
+];
+
+const CATLABEL = {opp:"Opportunity",err:"VLM error",issue:"Issue",insight:"Insight"};
+
+/* ---------- build process chain ---------- */
+const cg = document.getElementById("chain-grid");
+CHAIN.forEach(([si,t,p])=>{
+  const d=document.createElement("div");d.className="step";
+  d.innerHTML=`<div class="si">${si}</div><h4>${t}</h4><p>${p}</p>`;cg.appendChild(d);
+});
+
+/* ---------- build frames ---------- */
+let anno=0;
+const fl=document.getElementById("frames-list");
+FRAMES.forEach((f,fi)=>{
+  anno+=f.notes.length;
+  const fig=document.createElement("div");fig.className="fig";
+  const pins=f.notes.map((n,i)=>`<button class="pin ${n.cat}" style="left:${n.x}%;top:${n.y}%" data-f="${fi}" data-i="${i}" aria-label="${CATLABEL[n.cat]}">${i+1}</button>`).join("");
+  const notes=f.notes.map((n,i)=>`<div class="note ${n.cat}" data-f="${fi}" data-i="${i}">
+      <div class="tag"><span class="n">${i+1}</span>${CATLABEL[n.cat]}</div>
+      <h4>${n.h}</h4><p>${n.b}</p></div>`).join("");
+  fig.innerHTML=`
+    <div class="stage-card">
+      <div class="imgwrap">
+        <img src="assets/${f.id}.jpg" alt="${f.title}" loading="lazy">
+        <div class="scrim"></div>${pins}
+        <div class="imgcap"><div class="fid">${f.id} · ${f.stage}</div><div class="ftitle">${f.title}</div></div>
+      </div>
+    </div>
+    <div class="notes">${notes}</div>`;
+  fl.appendChild(fig);
+});
+document.getElementById("anno-count").innerHTML = anno+' <small>across 11 frames</small>';
+
+/* ---------- pin <-> note linking ---------- */
+function clearActive(){document.querySelectorAll(".pin.active,.note.active").forEach(e=>e.classList.remove("active"));}
+function activate(fi,i){
+  clearActive();
+  const sel=`[data-f="${fi}"][data-i="${i}"]`;
+  document.querySelectorAll(sel).forEach(e=>e.classList.add("active"));
+  const note=document.querySelector(`.note${sel}`);
+  if(note) note.scrollIntoView({block:"nearest",behavior:"smooth"});
+}
+document.querySelectorAll(".pin").forEach(p=>{
+  p.addEventListener("click",()=>activate(p.dataset.f,p.dataset.i));
+  p.addEventListener("mouseenter",()=>{
+    document.querySelector(`.note[data-f="${p.dataset.f}"][data-i="${p.dataset.i}"]`)?.classList.add("active");
+  });
+  p.addEventListener("mouseleave",()=>{
+    if(!p.classList.contains("active"))
+      document.querySelector(`.note[data-f="${p.dataset.f}"][data-i="${p.dataset.i}"]`)?.classList.remove("active");
+  });
+});
+document.querySelectorAll(".note").forEach(n=>{
+  n.addEventListener("mouseenter",()=>activate(n.dataset.f,n.dataset.i));
+});
+
+/* ---------- legend filters ---------- */
+document.querySelectorAll(".lg").forEach(lg=>{
+  lg.addEventListener("click",()=>{
+    const on=lg.dataset.on==="1"?"0":"1";lg.dataset.on=on;
+    document.body.dataset["f"+lg.dataset.cat.charAt(0).toUpperCase()+lg.dataset.cat.slice(1)]=on;
+  });
+});
+
+/* ---------- opportunities ---------- */
+const OPPS=[
+  {r:1,lead:1,t:"Pilón fermentation monitoring",eff:"M",p:"Wireless temp/humidity probes per pile + dashboard with turn-schedule alerts. The highest-value, least-obvious build — and the VLM-only report missed it entirely.",ev:"frames v04_0005 · v04_0019 · v05_0004"},
+  {r:2,t:"Wrapper colour-grading vision",eff:"M",p:"Automate the escogida shade-sort — slow & inconsistent by hand, textbook computer vision.",ev:"frame v03_0014"},
+  {r:3,t:"Digital traceability (string → data)",eff:"M",p:"Formalise the existing colour-string + marker scheme into lot genealogy for a premium export brand.",ev:"frames v04_0019 · v03_0014"},
+  {r:4,t:"Leaf-grade vision at despalillo",eff:"M",p:"Grade leaf by size/quality at the highest-volume manual sorting step.",ev:"frame v01_0008"},
+  {r:5,t:"Cigar visual QC",eff:"M",p:"Construction & defect inspection before banding.",ev:"frames v03_0014 · v00_0001"},
+  {r:6,t:"Galera throughput analytics",eff:"S",p:"Count + per-roller yield from the glass-divided stations.",ev:"frames v01_0001 · v02_0002"},
+];
+const ol=document.getElementById("opps-list");
+OPPS.forEach(o=>{
+  const d=document.createElement("div");d.className="opp-row"+(o.lead?" lead":"");
+  d.innerHTML=`<div class="rank">${o.r}</div>
+    <div><h4>${o.t}${o.lead?'<span class="star">◆ LEAD PITCH</span>':''}</h4><p>${o.p}</p><div class="ev">Grounded in ${o.ev}</div></div>
+    <span class="chip ${o.eff}">Effort ${o.eff}</span>`;
+  ol.appendChild(d);
+});
+</script>
+</body>
+</html>

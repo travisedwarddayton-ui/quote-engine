@@ -93,14 +93,24 @@ def _ctx() -> str:
 def _frame_prompt() -> str:
     # Context-primed: the model interprets the frame KNOWING the industry, so e.g.
     # in a cigar factory it reads brown sheet material as tobacco leaf, not leather.
+    # Issue-focused: the quote rests on PROBLEMS, so the model must actively look
+    # for them — manual/repetitive work, hand-counting, no visible tracking or
+    # automation — and report what it actually sees (grounded, not invented).
     return (_ctx() + "Interpret everything IN THAT INDUSTRY CONTEXT. Describe ONLY "
-            "what is visibly happening — do not guess beyond the image. STRICT JSON: "
-            "{\"scene\":\"<one line>\",\"activity\":\"<the task/process being "
-            "performed>\",\"equipment\":[\"<machines/tools>\"],\"materials\":"
+            "what is visibly happening — do not guess beyond the image.\n"
+            "Then look HARD for OPERATIONAL ISSUES a system could fix. In a frame like "
+            "this, issues usually include: work done by hand that a machine could do, "
+            "repetitive sorting/inspection/packing, manual counting, quality-checking "
+            "by eye, no visible barcodes/scanners/sensors/screens (i.e. nothing tracked "
+            "or measured), product handled loose, idle waiting. Report ONLY issues that "
+            "the image actually supports — if a frame genuinely shows none, use []. "
+            "For each issue, name the concrete thing you see (not a generic label).\n"
+            "STRICT JSON: {\"scene\":\"<one line>\",\"activity\":\"<the task/process "
+            "being performed>\",\"equipment\":[\"<machines/tools>\"],\"materials\":"
             "[\"<materials/products, named for THIS industry>\"],\"manual_steps\":"
-            "[\"<manual, repetitive or labour-intensive steps>\"],\"inefficiencies\":"
-            "[\"<bottlenecks, manual counting/tracking, anything a system could "
-            "measure or automate>\"]}. Empty list where nothing is visible.")
+            "[\"<manual, repetitive or labour-intensive steps>\"],\"issues\":"
+            "[\"<specific observed problem a system could measure, track, count or "
+            "automate — grounded in what is visible>\"]}.")
 
 
 def _vlm_image(frame: str, prompt: str, max_tokens: int = 420) -> str:
@@ -217,21 +227,43 @@ def _correction_map(state: QuoteState) -> dict:
             if c.get("applied") and c.get("reverified")}
 
 
-# ── ❹ synthesize quote (grounded engagement line-items) ──────────────────────
+# ── ❹ synthesize quote (Goldilocks good/better/best, grounded in observed issues) ─
+# Three escalating tiers so the buyer self-selects the MIDDLE one (the target):
+#   T1 entry / focused quick-win  ·  T2 RECOMMENDED core value  ·  T3 full transform.
+# Pricing is a ladder (env-configurable) anchored to the productized-audit price —
+# the model NEVER invents dollar figures; it only scopes. Prices are applied in code
+# and flagged as proposed, so a human signs off the numbers.
+TIER_PRICES = [int(x) for x in os.environ.get("QUOTE_TIER_PRICES", "15000,40000,85000").split(",")]
+TIER_LABELS = os.environ.get("QUOTE_TIER_LABELS", "Essential,Recommended,Transformation").split(",")
+CURRENCY = os.environ.get("QUOTE_CURRENCY", "$")
+RECOMMENDED_TIER = int(os.environ.get("QUOTE_RECOMMENDED_TIER", "2"))   # 1-indexed; middle by default
+
 QUOTE_BODY = (
-    " From the OBSERVED OPERATIONS below (extracted from real video of "
-    "their facility), produce a quote-item list: concrete engagements you could sell. "
-    "HARD RULES: each item is a SPECIFIC buildable engagement (e.g. computer-vision "
-    "quality/defect inspection, production-throughput counting, inventory/material "
-    "tracking, automation of a manual step, floor analytics) tied to an ACTUALLY "
-    "OBSERVED activity or inefficiency — name it in 'basis'. Do NOT invent operations "
-    "that were not observed. If observations are thin, return fewer items. Give an "
-    "effort tier (S/M/L) and the client OUTCOME (what they're buying). Categories: "
-    "vision-system, automation, tracking, analytics, integration. Return 3-6 items, "
-    "highest-value first. STRICT JSON: {\"summary\":\"<2-3 sentence read of how their "
-    "operation actually runs>\",\"items\":[{\"title\":\"<imperative engagement name>\","
-    "\"category\":\"\",\"effort\":\"S|M|L\",\"scope\":\"<what you build/deliver>\","
-    "\"outcome\":\"<client value>\",\"basis\":\"<the observed activity/inefficiency>\"}]}")
+    " From the OBSERVED OPERATIONS below (extracted from real video of their facility), "
+    "build a THREE-TIER engagement proposal (a 'good / better / best' ladder) the client "
+    "chooses from. The three tiers ESCALATE in scope:\n"
+    "  Tier 1 — a focused entry engagement: the single highest-value quick win.\n"
+    "  Tier 2 — the RECOMMENDED package: the core engagements that fix their biggest "
+    "observed problems (this is the one most clients should pick).\n"
+    "  Tier 3 — full transformation: tier 2 plus the remaining automation / analytics / "
+    "integration that completes the operation.\n"
+    "HARD RULES: every engagement is a SPECIFIC buildable thing (computer-vision quality/"
+    "defect inspection, production-throughput counting, inventory/material tracking, "
+    "automation of a manual step, floor analytics, systems integration) and each one's "
+    "'addresses' field MUST name an ACTUALLY OBSERVED issue or activity from the evidence. "
+    "Do NOT invent operations that were not observed. Tier 3 should be a superset of tier 2, "
+    "and tier 2 a superset of tier 1's intent. Do NOT output any prices or numbers — scope "
+    "only. Categories: vision-system, automation, tracking, analytics, integration.\n"
+    "STRICT JSON: {\"summary\":\"<2-3 sentence read of how their operation actually runs and "
+    "where it loses time/quality>\",\"tiers\":[{\"name\":\"<short package name>\",\"tagline\":"
+    "\"<one-line positioning>\",\"includes\":[{\"engagement\":\"<imperative name>\",\"category\":"
+    "\"\",\"addresses\":\"<the specific observed issue/activity it fixes>\",\"effort\":\"S|M|L\"}],"
+    "\"outcome\":\"<the business result bought at this tier>\",\"timeline\":\"<rough delivery "
+    "window>\"}]}. Exactly 3 tiers, in escalating order.")
+
+
+def _money(n: int) -> str:
+    return f"{CURRENCY}{n:,}"
 
 
 def synthesize_quote(state: QuoteState) -> dict:
@@ -241,7 +273,7 @@ def synthesize_quote(state: QuoteState) -> dict:
     def fix(t):
         return cmap.get(str(t).strip().lower(), str(t).strip())
 
-    acts, equip, manual, ineff = set(), set(), set(), set()
+    acts, equip, manual, issues = set(), set(), set(), set()
     for a in state.get("frame_analyses", []) or []:
         if a.get("activity"):
             acts.add(fix(a["activity"]))
@@ -249,28 +281,35 @@ def synthesize_quote(state: QuoteState) -> dict:
             equip.add(fix(e))
         for m in a.get("manual_steps", []) or []:
             manual.add(fix(m))
-        for x in a.get("inefficiencies", []) or []:
-            ineff.add(fix(x))
+        for x in a.get("issues", []) or []:
+            issues.add(fix(x))
     evidence = (
         "ACTIVITIES OBSERVED:\n- " + "\n- ".join(sorted(acts)[:25]) +
         "\n\nEQUIPMENT/TOOLS:\n- " + "\n- ".join(sorted(equip)[:25]) +
         "\n\nMANUAL STEPS:\n- " + "\n- ".join(sorted(manual)[:25]) +
-        "\n\nINEFFICIENCIES:\n- " + "\n- ".join(sorted(ineff)[:25]))
-    if not (acts or equip or manual or ineff):
+        "\n\nISSUES OBSERVED:\n- " + "\n- ".join(sorted(issues)[:25]))
+    if not (acts or equip or manual or issues):
         return {"quote": {"summary": "No operations could be observed in the footage.",
-                          "items": []}}
+                          "tiers": []}}
     from openai import OpenAI
     client = OpenAI(base_url=VLM_BASE_URL, api_key=VLM_API_KEY, timeout=120.0)
     intro = (f"You are an AI/automation consultant preparing a QUOTE for {COMPANY}"
              + (f", a {INDUSTRY}," if INDUSTRY else "") + ".")
     sys = intro + QUOTE_BODY
     resp = client.chat.completions.create(
-        model=VLM_MODEL, temperature=0.2, max_tokens=1700,
+        model=VLM_MODEL, temperature=0.2, max_tokens=2200,
         messages=[{"role": "user", "content": sys + "\n\nOBSERVED OPERATIONS:\n" + evidence}])
     q = _parse(resp.choices[0].message.content)
-    if not isinstance(q.get("items"), list):
-        q = {"summary": q.get("summary", ""), "items": []}
-    return {"quote": q}
+    tiers = q.get("tiers") if isinstance(q.get("tiers"), list) else []
+    # attach the pricing ladder in code (the model never sets prices) + mark the target
+    for i, t in enumerate(tiers[:3]):
+        t["price"] = TIER_PRICES[i] if i < len(TIER_PRICES) else None
+        t["price_display"] = _money(t["price"]) if t.get("price") is not None else "—"
+        if not t.get("name") and i < len(TIER_LABELS):
+            t["name"] = TIER_LABELS[i].strip()
+        t["recommended"] = (i + 1 == RECOMMENDED_TIER)
+    return {"quote": {"summary": q.get("summary", ""), "tiers": tiers[:3],
+                      "pricing_note": "Proposed anchors — adjust QUOTE_TIER_PRICES to set final figures."}}
 
 
 # ── ❺ emit quote (artifacts are node outputs) ────────────────────────────────
@@ -285,13 +324,13 @@ def _aggregate_findings(state: QuoteState) -> dict:
     def fix(t):
         return cmap.get(str(t).strip().lower(), str(t).strip())
 
-    buckets = {"activities": {}, "equipment": {}, "manual_steps": {}, "inefficiencies": {}}
+    buckets = {"activities": {}, "equipment": {}, "manual_steps": {}, "issues": {}}
     key_map = {"activity": "activities", "equipment": "equipment",
-               "manual_steps": "manual_steps", "inefficiencies": "inefficiencies"}
+               "manual_steps": "manual_steps", "issues": "issues"}
     for a in state.get("frame_analyses", []) or []:
         frame = a.get("frame")
         vals = {"activity": [a["activity"]] if a.get("activity") else []}
-        vals.update({k: (a.get(k) or []) for k in ("equipment", "manual_steps", "inefficiencies")})
+        vals.update({k: (a.get(k) or []) for k in ("equipment", "manual_steps", "issues")})
         for src, bucket in key_map.items():
             for v in vals[src]:
                 term = fix(v)
@@ -326,7 +365,7 @@ def emit_quote(state: QuoteState) -> dict:
               f"facility footage. Count = frames in which the model saw it._", ""]
     titles = {"activities": "Activities observed", "equipment": "Equipment / tools",
               "manual_steps": "Manual / labour-intensive steps",
-              "inefficiencies": "Inefficiencies & automation opportunities"}
+              "issues": "Issues observed (automation / tracking opportunities)"}
     for bucket, title in titles.items():
         flines.append(f"## {title}")
         for r in findings[bucket][:25]:
@@ -342,19 +381,70 @@ def emit_quote(state: QuoteState) -> dict:
                    "context_corrections": state.get("corrections", []),
                    **q}, f, indent=2)
     mpath = os.path.join(out_dir, "quote.md")
-    lines = [f"# Engagement quote — {COMPANY}" + (f" ({INDUSTRY})" if INDUSTRY else ""), ""]
+    tiers = q.get("tiers", []) or []
+    lines = [f"# Engagement proposal — {COMPANY}" + (f" ({INDUSTRY})" if INDUSTRY else ""), ""]
     if q.get("summary"):
         lines += [f"_{q['summary']}_", ""]
-    for i, it in enumerate(q.get("items", []), 1):
-        lines += [f"## {i}. {it.get('title','')}  ·  [{it.get('category','')}] · effort {it.get('effort','')}",
-                  f"**Scope:** {it.get('scope','')}",
-                  f"**Outcome:** {it.get('outcome','')}",
-                  f"**Basis (observed):** {it.get('basis','')}", ""]
+    # at-a-glance ladder
+    lines += ["## Options at a glance", "",
+              "| Tier | Package | Investment | |",
+              "|---|---|---|---|"]
+    for i, t in enumerate(tiers, 1):
+        star = " ⭐ **recommended**" if t.get("recommended") else ""
+        lines.append(f"| {i} | **{t.get('name','')}** — {t.get('tagline','')} "
+                     f"| {t.get('price_display','—')} |{star} |")
+    lines.append("")
+    # full tier detail
+    for i, t in enumerate(tiers, 1):
+        tag = "  ⭐ RECOMMENDED" if t.get("recommended") else ""
+        lines += [f"## Tier {i} — {t.get('name','')}  ·  {t.get('price_display','—')}{tag}",
+                  f"_{t.get('tagline','')}_", ""]
+        for inc in t.get("includes", []) or []:
+            lines.append(f"- **{inc.get('engagement','')}**  ·  [{inc.get('category','')}] · "
+                         f"effort {inc.get('effort','')}  \n"
+                         f"  Fixes (observed): {inc.get('addresses','')}")
+        lines += ["",
+                  f"**Outcome:** {t.get('outcome','')}",
+                  f"**Timeline:** {t.get('timeline','')}", ""]
+    if q.get("pricing_note"):
+        lines += ["---", f"_Pricing: {q['pricing_note']}_", ""]
     with open(mpath, "w") as f:
         f.write("\n".join(lines))
-    print(f"  wrote {jpath} and {mpath} ({len(q.get('items', []))} items)", flush=True)
+    print(f"  wrote {jpath} and {mpath} ({len(tiers)} tiers)", flush=True)
     return {"artifacts": {"json": jpath, "md": mpath,
                           "findings_json": fpath, "findings_md": fmpath}}
+
+
+# ── ❻ emit PDF (brand-styled deliverable; node, not a side script) ────────────
+def emit_pdf(state: QuoteState) -> dict:
+    """Render the quote into a professional RealTimeData.ai-branded PDF.
+    The render helper builds the HTML; weasyprint produces the PDF. This is a
+    graph node so the client-facing deliverable is a first-class output."""
+    import datetime
+    import pdf_render
+
+    q = state.get("quote") or {}
+    if not (q.get("tiers")):
+        print("  emit_pdf: no tiers in quote — skipping PDF", flush=True)
+        return {}
+    out_dir = os.path.join(HERE, "out")
+    os.makedirs(out_dir, exist_ok=True)
+    frames = len(state.get("frame_analyses", []) or []) or None
+    date = os.environ.get("QUOTE_DATE") or datetime.date.today().strftime("%d %B %Y")
+    grounding = os.environ.get("QUOTE_GROUNDING") or None
+    html = pdf_render.build_html(q, COMPANY, INDUSTRY, date, frames, grounding)
+    stem = os.environ.get("QUOTE_OUT_STEM", "quote")   # per-client output without clobbering
+    hpath = os.path.join(out_dir, f"{stem}.html")
+    with open(hpath, "w") as f:
+        f.write(html)
+    ppath = os.path.join(out_dir, f"{stem}.pdf")
+    weasy = os.environ.get("WEASYPRINT", "weasyprint")
+    r = subprocess.run([weasy, hpath, ppath], capture_output=True, text=True)
+    if r.returncode != 0 or not os.path.isfile(ppath):
+        print(f"  emit_pdf: weasyprint failed: {r.stderr[:300]}", flush=True)
+        return {"artifacts": {**(state.get("artifacts") or {}), "html": hpath}}
+    print(f"  wrote {ppath} ({os.path.getsize(ppath)//1024} KB)", flush=True)
+    return {"artifacts": {**(state.get("artifacts") or {}), "html": hpath, "pdf": ppath}}
 
 
 def build_graph():
@@ -365,13 +455,15 @@ def build_graph():
     g.add_node("verify_observations", verify_observations)
     g.add_node("synthesize_quote", synthesize_quote)
     g.add_node("emit_quote", emit_quote)
+    g.add_node("emit_pdf", emit_pdf)
     g.add_edge(START, "ingest")
     g.add_edge("ingest", "extract_frames")
     g.add_edge("extract_frames", "analyze_frames")
     g.add_edge("analyze_frames", "verify_observations")
     g.add_edge("verify_observations", "synthesize_quote")
     g.add_edge("synthesize_quote", "emit_quote")
-    g.add_edge("emit_quote", END)
+    g.add_edge("emit_quote", "emit_pdf")
+    g.add_edge("emit_pdf", END)
     return g.compile()
 
 
